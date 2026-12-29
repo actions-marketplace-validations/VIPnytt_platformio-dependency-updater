@@ -10,7 +10,7 @@ import git as gitpython
 import github as pygithub
 
 from . import models
-from .providers import arduino, bitbucket, espressif, github, gitlab, platformio
+from .providers import arduino, bitbucket, espressif, github, gitlab, platformio, sourceforge
 
 
 class Piobot:
@@ -90,14 +90,15 @@ class Piobot:
 
     def check(self) -> None:
         """Resolve dependencies using the configured provider integrations."""
-        for provider in [
-            self.platformio,
+        for provider in (
+            self.arduino,
+            self.bitbucket,
             self.espressif,
             self.github,
             self.gitlab,
-            self.bitbucket,
-            self.arduino,
-        ]:
+            self.platformio,
+            self.sourceforge,
+        ):
             provider()
             if len(self.dependencies) == 0:
                 break
@@ -107,7 +108,7 @@ class Piobot:
         resolve = arduino.Resolve()
         for dependency in self.dependencies.copy():
             try:
-                self._handle(dependency, resolve.library(dependency))
+                self._handle("arduino", dependency, resolve.library(dependency))
             except Exception as e:  # ruff:ignore[BLE001]
                 print(f"::warning Arduino::{e}")
 
@@ -125,7 +126,7 @@ class Piobot:
         }.items():
             for dependency in self.dependencies.copy():
                 try:
-                    self._handle(dependency, handler(dependency))
+                    self._handle("bitbucket", dependency, handler(dependency))
                 except Exception as e:  # ruff:ignore[BLE001]
                     print(f"::warning Bitbucket {description}::{e}")
             if len(self.dependencies) == 0:
@@ -140,7 +141,7 @@ class Piobot:
         }.items():
             for dependency in self.dependencies.copy():
                 try:
-                    self._handle(dependency, handler(dependency))
+                    self._handle("espressif", dependency, handler(dependency))
                 except Exception as e:  # ruff:ignore[BLE001]
                     print(f"::warning Espressif Registry {description}::{e}")
             if len(self.dependencies) == 0:
@@ -154,40 +155,54 @@ class Piobot:
         """
         resolve = github.Resolve(self.cooldown)
         for description, handler in {
+            "release tag commit api": resolve.release_tag_commit_api,
             "release tag commit archive": resolve.release_tag_commit_archive,
             "release tag commit ball": resolve.release_tag_commit_ball,
             "release tag commit git": resolve.release_commit_git,
+            "tag commit api": resolve.tag_commit_api,
             "tag commit archive": resolve.tag_commit_archive,
             "tag commit ball": resolve.tag_commit_ball,
             "tag commit git": resolve.tag_commit_git,
+            "release tag api": resolve.release_tag_api,
             "release tag asset": resolve.release_tag_asset,
             "release tag archive": resolve.release_tag_archive,
             "release tag ball": resolve.release_tag_ball,
             "release tag git": resolve.release_tag_git,
+            "tag api": resolve.tag_api,
             "tag archive": resolve.tag_archive,
             "tag ball": resolve.tag_ball,
             "tag git": resolve.tag_git,
+            "commit": resolve.commit,
         }.items():
             for dependency in self.dependencies.copy():
                 try:
-                    self._handle(dependency, handler(dependency))
+                    self._handle("github", dependency, handler(dependency))
                 except Exception as e:  # ruff:ignore[BLE001]
                     print(f"::warning GitHub {description}::{e}")
             if len(self.dependencies) == 0:
                 break
 
     def gitlab(self) -> None:
-        """Resolve dependencies using GitLab release and tag information."""
+        """
+        Resolve dependencies using GitLab release and tag information.
+
+        Process archive and Git URLs, publishing dependency updates when applicable and removing handled dependencies
+        from tracking. Exceptions from individual resolution or update attempts are caught so processing can continue.
+        """
         resolve = gitlab.Resolve(self.cooldown)
         for description, handler in {
-            "release tag commit": resolve.release_tag_commit,
-            "tag commit": resolve.tag_commit,
-            "release tag": resolve.release_tag,
-            "tag": resolve.tag,
+            "release tag commit archive": resolve.release_tag_commit_archive,
+            "release tag commit git": resolve.release_tag_commit_git,
+            "tag commit archive": resolve.tag_commit_archive,
+            "tag commit git": resolve.tag_commit_git,
+            "release tag archive": resolve.release_tag_archive,
+            "release tag git": resolve.release_tag_git,
+            "tag archive": resolve.tag_archive,
+            "tag git": resolve.tag_git,
         }.items():
             for dependency in self.dependencies.copy():
                 try:
-                    self._handle(dependency, handler(dependency))
+                    self._handle("gitlab", dependency, handler(dependency))
                 except Exception as e:  # ruff:ignore[BLE001]
                     print(f"::warning GitLab {description}::{e}")
             if len(self.dependencies) == 0:
@@ -201,20 +216,44 @@ class Piobot:
         """
         resolve = platformio.Resolve(self.cooldown)
         for description, handler in {
-            "package": resolve.package,
-            "name": resolve.name,
             "download": resolve.download,
             "api": resolve.api,
+            "package": resolve.package,
+            "name": resolve.name,
         }.items():
             for dependency in self.dependencies.copy():
                 try:
-                    self._handle(dependency, handler(dependency))
+                    self._handle("registry", dependency, handler(dependency))
                 except Exception as e:  # ruff:ignore[BLE001]
                     print(f"::warning PlatformIO Registry {description}::{e}")
             if len(self.dependencies) == 0:
                 break
 
-    def _handle(self, dependency: models.Dependency, result: models.Result | str | None) -> None:
+    def sourceforge(self) -> None:
+        """
+        Resolve SourceForge dependencies and publish available updates through the dependency handler.
+
+        Handled dependencies are removed from tracking. Exceptions from individual resolution or update
+        attempts are caught so remaining attempts can continue.
+        """
+        resolve = sourceforge.Resolve()
+        for description, handler in {
+            "tag commit ball": resolve.tag_commit_ball,
+            "tag commit git": resolve.tag_commit_git,
+            "tag commit tree": resolve.tag_commit_tree,
+            "tag ball": resolve.tag_ball,
+            "tag git": resolve.tag_git,
+            "tag tree": resolve.tag_tree,
+        }.items():
+            for dependency in self.dependencies.copy():
+                try:
+                    self._handle("sourceforge", dependency, handler(dependency))
+                except Exception as e:  # ruff:ignore[BLE001]
+                    print(f"::warning SourceForge {description}::{e}")
+            if len(self.dependencies) == 0:
+                break
+
+    def _handle(self, provider: str, dependency: models.Dependency, result: models.Result | str | None) -> None:
         """
         Process a dependency resolution result and remove handled dependencies from tracking.
 
@@ -226,12 +265,12 @@ class Piobot:
             print(f"::debug::{result}")
         elif isinstance(result, models.Result):
             print(f"::notice file={self.ini!s},line={dependency.line},title=Update available::{result.value}")
-            self._bump(dependency, result)
+            self._bump(provider, dependency, result)
         else:
             return
         self.dependencies.remove(dependency)
 
-    def _bump(self, dependency: models.Dependency, result: models.Result) -> None:
+    def _bump(self, provider: str, dependency: models.Dependency, result: models.Result) -> None:
         """
         Create and publish a dependency update branch and pull request.
 
@@ -239,19 +278,46 @@ class Piobot:
             dependency (models.Dependency): Dependency entry to update.
             result (models.Result): Update details, including package, versions, replacement value, and pull request body.
 
-        The update is skipped when an equivalent branch or pull request already exists, or when the open pull request limit is reached. An older matching pull request is closed and its branch deleted when superseded.
+        The branch name is lowercased and normalized from the project directory, package, and target version. Characters outside letters, digits, and `/._+-` become hyphens; `.lock` suffixes on path components become `-lock`, case-insensitively.
+
+        The update is skipped when a local branch already uses the generated head or a pull request in any state uses it for the configured base. The open pull request limit counts only `github-actions[bot]` pull requests for that base whose heads start with `dependabot/platformio/`. At or above the limit, an update requires an open bot-authored pull request whose head starts with the normalized directory/package prefix.
+
+        Publishing switches to the new branch, resets the index and working tree to the configured base, and replaces every occurrence of `dependency.value` throughout the configuration file with `result.value`. It commits and pushes the change, creates a pull request, and applies configured labels that exist in the repository. All previously open pull requests for that base with the matching head prefix receive a superseded comment; only those authored by `github-actions[bot]` are closed and have their branches deleted.
+
+        Git, GitHub API, and file operation errors also propagate to the caller.
+
+        Raises:
+            ValueError: If the open pull request limit is not an integer when checked.
         """
-        head = f"dependabot/platformio/{'' if str(self.ini.parent) == '.' else f'{re.sub(r"[^a-z0-9/]", "", str(self.ini.parent).lower())}/'}{result.package}-{result.version_to}"
+        root = "dependabot/platformio/"
+        path = str(self.ini.parent)
+        if path == ".":
+            path = ""
+        prefix = f"{root}{'' if len(path) == 0 else f'{path}/'}{result.package}"
+        version = result.version_to
+        for pattern, replacement in [
+            (re.compile(r"[^a-zA-Z0-9/._+-]"), "-"),
+            (re.compile(r"(?i)\.lock(?=/|$)"), "-lock"),
+            (re.compile(r"-+"), "-"),
+            (re.compile(r"\.{2,}"), "."),
+            (re.compile(r"/\.+"), "/"),
+            (re.compile(r"\.+/"), "/"),
+            (re.compile(r"/{2,}"), "/"),
+        ]:
+            prefix = pattern.sub(replacement, prefix)
+            version = pattern.sub(replacement, version)
+        prefix = f"{prefix.strip('/.-')}-".lower()
+        head = f"{prefix}{version.strip('/.-').lower()}"
         if head in self._git.heads:
             return
         repo = self._github.get_repo(self.repository)
-        if repo.get_pulls(base=self.ref, head=f"{repo.owner.login}:{head}", state="all").totalCount > 0:
+        if repo.get_pulls(base=self.ref, head=f"{repo.owner.login}:{head}", state="all").totalCount != 0:
             return
         pulls = repo.get_pulls(base=self.ref, state="open")
-        _pr = next((pr for pr in pulls if pr.head.ref.startswith(head.removesuffix(result.version_to))), None)
-        if _pr is None and sum(1 for pr in pulls if pr.head.ref.startswith("dependabot/platformio/")) >= int(
-            os.getenv(models.Inputs.OPEN_PULL_REQUESTS_LIMIT, models.Defaults.OPEN_PULL_REQUESTS_LIMIT)
-        ):
+        matching = [pr for pr in pulls if pr.head.ref.startswith(prefix)]
+        if sum(1 for pr in matching if pr.user.login == "github-actions[bot]") == 0 and sum(
+            1 for pr in pulls if pr.head.ref.startswith(root) and pr.user.login == "github-actions[bot]"
+        ) >= int(os.getenv(models.Inputs.OPEN_PULL_REQUESTS_LIMIT, models.Defaults.OPEN_PULL_REQUESTS_LIMIT)):
             return
         self._git.head.set_reference(self._git.create_head(head, self.ref))
         self._git.head.reset(index=True, working_tree=True)
@@ -259,27 +325,26 @@ class Piobot:
             for line in file:
                 sys.stdout.write(line.replace(dependency.value, result.value))
         self._git.index.add(self.ini)
-        self._git.index.commit(
-            f"Bump {result.package} from {result.version_from} to {result.version_to} in /{'' if str(self.ini.parent) == '.' else self.ini.parent!s}"
-        )
+        self._git.index.commit(f"Bump {result.package} from {result.version_from} to {result.version_to} in /{path}")
         self._git.remote().push(head).raise_if_error()
         pr = repo.create_pull(
             base=self.ref,
-            body=result.body,
+            body=f"{result.body}\n\n---\n<sub>Close this PR to ignore this release. [PlatformIO Dependency Updater](https://github.com/VIPnytt/platformio-dependency-updater) will retain this choice.</sub>",
             head=head,
-            title=f"Bump {result.package} from {result.version_from} to {result.version_to}{'' if str(self.ini.parent) == '.' else f' in /{self.ini.parent!s}'}",
+            title=f"Bump {result.package} from {result.version_from} to {result.version_to}{'' if len(path) == 0 else f' in /{path}'}",
         )
         for label in repo.get_labels():
-            if label.name in self.labels:
+            if label.name in self.labels or label.name == f"platformio:{provider}":
                 pr.add_to_labels(label)
-        if _pr is not None:
+        for _pr in matching:
             _pr.create_issue_comment(f"Superseded by #{pr.number}.")
-            _pr.edit(state="closed")
-            _pr.delete_branch()
+            if _pr.user.login == "github-actions[bot]":
+                _pr.edit(state="closed")
+                _pr.delete_branch()
 
     def __del__(self) -> None:
         """Report unresolved dependencies using GitHub Actions error annotations."""
         for dependency in self.dependencies:
             print(
-                f"::error file={self.ini!s},line={dependency.line},title=Unresolved::{dependency.option} = {dependency.value.split(';', 1)[0].rstrip()}"
+                f"::error file={self.ini!s},line={dependency.line},title=Indeterminate::{dependency.option} = {dependency.value.split(';', 1)[0].rstrip()}"
             )

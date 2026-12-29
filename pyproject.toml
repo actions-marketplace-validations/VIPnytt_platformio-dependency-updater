@@ -1,19 +1,19 @@
 [project]
 name = "piobot"
-version = "1.0.2"
+version = "1.2.0"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "MIT"
 classifiers = ["Private :: Do Not Upload"]
 requires-python = ">=3.12"
 dependencies = [
-    "gitpython==3.1.59",
-    "packaging==26.3",
-    "pygithub==2.9.1",
+    "gitpython==3.2.1",
+    "packaging==26.4",
+    "pygithub==2.10.0",
     "requests==2.34.2",
 ]
 
 [dependency-groups]
-dev = ["ruff==0.16.3"]
+dev = ["ruff==0.17.6"]
 
 [build-system]
 requires = ["setuptools"]
